@@ -2,7 +2,7 @@
 
 use crate::{
     focus::use_focus_controlled_item,
-    select::context::{RcPartialEqValue, SelectListContext},
+    select::context::{MultiSelectContext, RcPartialEqValue, SelectListContext},
     use_effect, use_effect_cleanup, use_id_or, use_unique_id,
 };
 use dioxus::html::input_data::MouseButton;
@@ -98,15 +98,14 @@ pub struct SelectOptionProps<T: Clone + PartialEq + 'static> {
 ///         }
 ///     }
 /// }
-/// ```
+/// 
 #[component]
 pub fn SelectOption<T: PartialEq + Clone + 'static>(props: SelectOptionProps<T>) -> Element {
     // Generate a unique ID for this option for accessibility
     let option_id = use_unique_id();
-
-    // Use use_id_or to handle the ID
     let id = use_id_or(option_id, props.id);
 
+    // 2. Text Value Resolution
     let index = props.index;
     let value = props.value;
     let text_value = use_memo(move || match (props.text_value)() {
@@ -118,17 +117,20 @@ pub fn SelectOption<T: PartialEq + Clone + 'static>(props: SelectOptionProps<T>)
                 .downcast_ref::<String>()
                 .cloned()
                 .or_else(|| as_any.downcast_ref::<&str>().map(|s| s.to_string()))
-                .unwrap_or_else(|| {
-                    tracing::warn!(
-                        "SelectOption with non-string types requires text_value to be set"
-                    );
-                    String::new()
-                })
+                .unwrap_or_else(|| String::new())
         }
     });
+    let mut single_ctx = try_consume_context::<SelectContext>();
+    let mut multi_ctx = try_consume_context::<MultiSelectContext>();
 
-    // Push this option to the context
-    let mut ctx: SelectContext = use_context();
+    if single_ctx.is_none() && multi_ctx.is_none() {
+        tracing::error!("SelectOption must be used within a Select or MultiSelect component.");
+        return rsx! {
+            div { "Error: SelectOption must be used within a Select or MultiSelect component." }
+        };
+    }
+
+    // 4. Registration Effect
     use_effect(move || {
         let option_state = OptionState {
             tab_index: index(),
@@ -137,27 +139,75 @@ pub fn SelectOption<T: PartialEq + Clone + 'static>(props: SelectOptionProps<T>)
             id: id(),
         };
 
-        // Add the option to the context's options
-        ctx.options.write().push(option_state);
+        if let Some(ctx) = &mut single_ctx {
+            ctx.options.write().push(option_state);
+        } else if let Some(ctx) = &mut multi_ctx {
+            ctx.options.write().push(option_state);
+        }
     });
 
     use_effect_cleanup(move || {
-        ctx.options.write().retain(|opt| opt.id != *id.read());
+        let current_id = id.read().clone();
+        if let Some(mut ctx) = try_consume_context::<SelectContext>() {
+            ctx.options.write().retain(|opt| opt.id != current_id);
+        } else if let Some(mut ctx) = try_consume_context::<MultiSelectContext>() {
+            ctx.options.write().retain(|opt| opt.id != current_id);
+        }
     });
 
     let onmounted = use_focus_controlled_item(props.index);
-    let focused = move || ctx.focus_state.is_focused(index());
-    let disabled = ctx.disabled.cloned() || props.disabled.cloned();
+    let disabled = props.disabled.cloned() || if let Some(ctx) = &single_ctx {
+        (ctx.disabled)()
+    } else if let Some(ctx) = &multi_ctx {
+        (ctx.disabled)()
+    } else {
+        false
+    };
+
+    let focused = move || {
+        if let Some(ctx) = &single_ctx {
+            ctx.focus_state.is_focused(index())
+        } else if let Some(ctx) = &multi_ctx {
+            ctx.focus_state.is_focused(index())
+        } else {
+            false
+        }
+    };
+
     let selected = use_memo(move || {
-        ctx.value.read().as_ref().and_then(|v| v.as_ref::<T>()) == Some(&props.value.read())
+        let current_val = props.value.read();
+        let val_wrapper = RcPartialEqValue::new(current_val.clone());
+
+        if let Some(ctx) = &single_ctx {
+             ctx.value.read().as_ref() == Some(&val_wrapper)
+        } else if let Some(ctx) = &multi_ctx {
+            ctx.is_selected(&val_wrapper)
+        } else {
+            false
+        }
     });
+
     let mut did_drag = use_signal(|| false);
+
+    let handle_select = move || {
+        if disabled { return; }
+        
+        let current_val = props.value.read();
+        let val_wrapper = RcPartialEqValue::new(current_val.clone());
+
+        if let Some(mut ctx) = single_ctx {
+            (ctx.set_value)(Some(val_wrapper));
+            ctx.open.set(false);
+        } else if let Some(mut ctx) = multi_ctx {
+            ctx.toggle_value(val_wrapper);
+        }
+    };
+
+    let render = use_context::<SelectListContext>().render;
 
     use_context_provider(|| SelectOptionContext {
         selected: selected.into(),
     });
-
-    let render = use_context::<SelectListContext>().render;
 
     rsx! {
         if render() {
@@ -174,18 +224,18 @@ pub fn SelectOption<T: PartialEq + Clone + 'static>(props: SelectOptionProps<T>)
                 aria_roledescription: props.aria_roledescription.clone(),
 
                 onpointerdown: move |event| {
-                    if !disabled && &event.pointer_type() == "mouse" && event.trigger_button() == Some(MouseButton::Primary){
-                        ctx.set_value.call(Some(RcPartialEqValue::new(props.value.cloned())));
-                        ctx.open.set(false);
+                    if !disabled && &event.pointer_type() == "mouse"
+                        && event.trigger_button() == Some(MouseButton::Primary)
+                    {
+                        handle_select();
                     }
                 },
                 ontouchstart: move |_| {
                     did_drag.set(false);
                 },
                 ontouchend: move |_| {
-                    if !disabled && !did_drag(){
-                        ctx.set_value.call(Some(RcPartialEqValue::new(props.value.cloned())));
-                        ctx.open.set(false);
+                    if !disabled && !did_drag() {
+                        handle_select();
                     }
                 },
                 ontouchmove: move |_| {
@@ -193,11 +243,15 @@ pub fn SelectOption<T: PartialEq + Clone + 'static>(props: SelectOptionProps<T>)
                 },
                 onblur: move |_| {
                     if focused() {
-                        ctx.focus_state.blur();
-                        ctx.open.set(false);
+                        if let Some(mut ctx) = single_ctx {
+                            ctx.focus_state.blur();
+                        } else if let Some(mut ctx) = multi_ctx {
+                            ctx.focus_state.blur();
+                        }
                     }
                 },
-
+                "data-state": if selected() { "checked" } else { "unchecked" },
+                "data-disabled": disabled,
                 ..props.attributes,
                 {props.children}
             }

@@ -1,9 +1,9 @@
 //! SelectGroup and SelectGroupLabel component implementations.
 
-use crate::{select::context::SelectListContext, use_effect, use_id_or, use_unique_id};
+use crate::{select::context::{SelectListContext, use_any_select_context}, use_effect, use_id_or, use_unique_id};
 use dioxus::prelude::*;
 
-use super::super::context::{SelectContext, SelectGroupContext};
+use super::super::context::{SelectGroupContext};
 
 /// The props for the [`SelectGroup`] component
 #[derive(Props, Clone, PartialEq)]
@@ -72,8 +72,8 @@ pub struct SelectGroupProps {
 /// ```
 #[component]
 pub fn SelectGroup(props: SelectGroupProps) -> Element {
-    let ctx = use_context::<SelectContext>();
-    let disabled = ctx.disabled.cloned() || props.disabled.cloned();
+    let ctx = use_any_select_context();
+    let disabled = ctx.disabled() || props.disabled.cloned();
 
     let labeled_by = use_signal(|| None);
 
@@ -84,16 +84,12 @@ pub fn SelectGroup(props: SelectGroupProps) -> Element {
         if render() {
             div {
                 role: "group",
-
-                // ARIA attributes
                 aria_disabled: disabled,
                 aria_labelledby: labeled_by,
-
                 ..props.attributes,
                 {props.children}
             }
         } else {
-            // If we are not rendering, still render the children components
             {props.children}
         }
     }
@@ -173,7 +169,7 @@ pub fn SelectGroupLabel(props: SelectGroupLabelProps) -> Element {
     let render = use_context::<SelectListContext>().render;
 
     rsx! {
-        if render () {
+        if render() {
             div {
                 // Set the ID for the label
                 id,

@@ -1,7 +1,7 @@
 //! SelectList component implementation.
 
 use crate::{
-    select::context::SelectListContext, use_animated_open, use_effect, use_id_or, use_unique_id,
+    select::context::{SelectListContext, use_any_select_context}, use_animated_open, use_effect, use_id_or, use_unique_id,
 };
 use dioxus::prelude::*;
 
@@ -71,25 +71,23 @@ pub struct SelectListProps {
 /// ```
 #[component]
 pub fn SelectList(props: SelectListProps) -> Element {
-    let mut ctx = use_context::<SelectContext>();
+    let mut ctx = use_any_select_context();
+    let open = ctx.open();
 
-    let id = use_unique_id();
-    let id = use_id_or(id, props.id);
+    let id_gen = use_unique_id();
+    let id = use_id_or(id_gen, props.id);
     use_effect(move || {
-        ctx.list_id.set(Some(id()));
+        ctx.list_id().set(Some(id()));
     });
 
-    let mut open = ctx.open;
     let mut listbox_ref: Signal<Option<std::rc::Rc<MountedData>>> = use_signal(|| None);
-    let focused = move || open() && !ctx.focus_state.any_focused();
+    let focused = move || open() && !ctx.any_focused();
 
     use_effect(move || {
-        let Some(listbox_ref) = listbox_ref() else {
-            return;
-        };
+        let Some(listbox_ref) = listbox_ref() else { return };
         if focused() {
             spawn(async move {
-                _ = listbox_ref.set_focus(true);
+                let _ = listbox_ref.set_focus(true).await;
             });
         }
     });
@@ -98,16 +96,14 @@ pub fn SelectList(props: SelectListProps) -> Element {
         let key = event.key();
         let code = event.code();
 
-        // Learn from keyboard events for adaptive matching
         if let Key::Character(actual_char) = &key {
             if let Some(actual_char) = actual_char.chars().next() {
-                ctx.learn_from_keyboard_event(&code.to_string(), actual_char);
+                ctx.learn_from_keyboard(code.to_string(), actual_char);
             }
         }
 
         let mut arrow_key_navigation = |event: KeyboardEvent| {
-            // Clear the typeahead buffer
-            ctx.typeahead_buffer.take();
+            ctx.typeahead_buffer().take();
             event.prevent_default();
             event.stop_propagation();
         };
@@ -115,38 +111,36 @@ pub fn SelectList(props: SelectListProps) -> Element {
         match key {
             Key::Character(new_text) => {
                 if new_text == " " {
-                    ctx.select_current_item();
+                    ctx.select_focused_item();
                     event.prevent_default();
                     event.stop_propagation();
                     return;
                 }
-
-                ctx.add_to_typeahead_buffer(&new_text);
+                ctx.add_to_typeahead(&new_text);
             }
             Key::ArrowUp => {
                 arrow_key_navigation(event);
-                ctx.focus_state.focus_prev();
+                ctx.focus_prev();
             }
             Key::End => {
                 arrow_key_navigation(event);
-                ctx.focus_state.focus_last();
+                ctx.focus_last();
             }
             Key::ArrowDown => {
                 arrow_key_navigation(event);
-                ctx.focus_state.focus_next();
+                ctx.focus_next();
             }
             Key::Home => {
                 arrow_key_navigation(event);
-                ctx.focus_state.focus_first();
+                ctx.focus_first();
             }
             Key::Enter => {
-                ctx.select_current_item();
-                open.set(false);
+                ctx.select_focused_item();
                 event.prevent_default();
                 event.stop_propagation();
             }
             Key::Escape => {
-                open.set(false);
+                ctx.set_open(false);
                 event.prevent_default();
                 event.stop_propagation();
             }
@@ -154,19 +148,10 @@ pub fn SelectList(props: SelectListProps) -> Element {
         }
     };
 
-    let render = use_animated_open(id, open);
-    let render = use_memo(render);
+    let render = open;
 
     use_context_provider(|| SelectListContext {
         render: render.into(),
-    });
-
-    use_effect(move || {
-        if render() {
-            ctx.focus_state.set_focus(ctx.initial_focus.cloned());
-        } else {
-            ctx.initial_focus.set(None);
-        }
     });
 
     rsx! {
@@ -183,10 +168,9 @@ pub fn SelectList(props: SelectListProps) -> Element {
                 onkeydown,
                 onblur: move |_| {
                     if focused() {
-                        open.set(false);
+                        ctx.set_open(false);
                     }
                 },
-
                 ..props.attributes,
                 {props.children}
             }

@@ -1,6 +1,7 @@
 //! SelectTrigger component implementation.
 
 use dioxus::prelude::*;
+use crate::select::context::use_any_select_context;
 
 use super::super::context::SelectContext;
 
@@ -66,29 +67,35 @@ pub struct SelectTriggerProps {
 /// The [`SelectTrigger`] component defines a span with a `data-placeholder` attribute if a placeholder is set.
 #[component]
 pub fn SelectTrigger(props: SelectTriggerProps) -> Element {
-    let mut ctx = use_context::<SelectContext>();
-    let mut open = ctx.open;
+    let mut ctx = use_any_select_context();
+    let open = ctx.open();
+    let disabled = ctx.disabled();
+    let list_id = ctx.list_id();
 
     rsx! {
         button {
-            // Standard HTML attributes
-            disabled: (ctx.disabled)(),
-            type: "button",
+            disabled,
+            r#type: "button",
 
             onclick: move |_| {
-                open.toggle();
+                ctx.toggle_open();
             },
             onkeydown: move |event| {
+                if disabled {
+                    return;
+                } // Focus last item
                 match event.key() {
                     Key::ArrowUp => {
-                        open.set(true);
-                        ctx.initial_focus.set(ctx.focus_state.item_count().checked_sub(1));
+                        ctx.set_open(true);
+                        let count = ctx.item_count(); // Focus first item
+                        ctx.set_initial_focus(count.checked_sub(1));
                         event.prevent_default();
                         event.stop_propagation();
                     }
                     Key::ArrowDown => {
-                        open.set(true);
-                        ctx.initial_focus.set((ctx.focus_state.item_count() > 0).then_some(0));
+                        ctx.set_open(true);
+                        let count = ctx.item_count();
+                        ctx.set_initial_focus((count > 0).then_some(0));
                         event.prevent_default();
                         event.stop_propagation();
                     }
@@ -99,12 +106,10 @@ pub fn SelectTrigger(props: SelectTriggerProps) -> Element {
             // ARIA attributes
             aria_haspopup: "listbox",
             aria_expanded: open(),
-            aria_controls: ctx.list_id,
-
-            // Pass through other attributes
+            aria_controls: list_id,
+            "data-state": if open() { "open" } else { "closed" },
+            "data-disabled": disabled,
             ..props.attributes,
-
-            // Render children (options)
             {props.children}
         }
     }

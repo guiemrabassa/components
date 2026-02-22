@@ -4,6 +4,7 @@ pub mod group;
 pub mod list;
 pub mod option;
 pub mod select;
+pub mod multi_select;
 pub mod trigger;
 pub mod value;
 
@@ -13,3 +14,4 @@ pub use option::{SelectItemIndicator, SelectItemIndicatorProps, SelectOption, Se
 pub use select::{Select, SelectProps};
 pub use trigger::{SelectTrigger, SelectTriggerProps};
 pub use value::{SelectValue, SelectValueProps};
+pub use multi_select::{MultiSelect, MultiSelectProps};

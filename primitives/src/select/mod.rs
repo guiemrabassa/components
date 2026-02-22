@@ -76,5 +76,5 @@ pub use components::{
     Select, SelectGroup, SelectGroupLabel, SelectGroupLabelProps, SelectGroupProps,
     SelectItemIndicator, SelectItemIndicatorProps, SelectList, SelectListProps, SelectOption,
     SelectOptionProps, SelectProps, SelectTrigger, SelectTriggerProps, SelectValue,
-    SelectValueProps,
+    SelectValueProps, MultiSelect, MultiSelectProps
 };

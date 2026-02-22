@@ -1,6 +1,7 @@
 //! SelectValue component implementation.
 
 use dioxus::prelude::*;
+use crate::select::context::{AnySelectContext, use_any_select_context};
 
 use super::super::context::SelectContext;
 
@@ -63,27 +64,51 @@ pub struct SelectValueProps {
 /// The [`SelectValue`] component defines a span with a `data-placeholder` attribute if a placeholder is set.
 #[component]
 pub fn SelectValue(props: SelectValueProps) -> Element {
-    let ctx = use_context::<SelectContext>();
+    let ctx = use_any_select_context();
 
-    let selected_text_value = use_memo(move || {
-        let value = ctx.value.read();
-        value.as_ref().and_then(|v| {
-            ctx.options
-                .read()
-                .iter()
-                .find(|opt| opt.value == *v)
-                .map(|opt| opt.text_value.clone())
-        })
+    let display_text = use_memo(move || {
+        match &ctx {
+            AnySelectContext::Single(c) => {
+                let val_ref = c.value.read();
+                if let Some(val) = val_ref.as_ref() {
+                    let opts = c.options.read();
+                    opts.iter()
+                        .find(|opt| &opt.value == val)
+                        .map(|opt| opt.text_value.clone())
+                        .unwrap_or_else(|| (c.placeholder)())
+                } else {
+                    (c.placeholder)()
+                }
+            },
+            AnySelectContext::Multi(c) => {
+                let vals_ref = c.values.read();
+                if vals_ref.is_empty() {
+                    (c.placeholder)()
+                } else {
+                    let opts = c.options.read();
+                    let labels: Vec<String> = vals_ref.iter().map(|v| {
+                        opts.iter()
+                            .find(|opt| &opt.value == v)
+                            .map(|opt| opt.text_value.clone())
+                            .unwrap_or_else(|| String::from("...")) 
+                    }).collect();                    
+                    labels.join(", ")
+                }
+            }
+        }
     });
 
-    let display_value = selected_text_value().unwrap_or_else(|| ctx.placeholder.cloned());
+    let is_empty = match &ctx {
+        AnySelectContext::Single(c) => c.value.read().is_none(),
+        AnySelectContext::Multi(c) => c.values.read().is_empty(),
+    };
 
     rsx! {
-        // Add placeholder option if needed
         span {
-            "data-placeholder": ctx.value.read().is_none(),
+            "data-placeholder": is_empty,
+            style: "pointer-events: none;",
             ..props.attributes,
-            {display_value}
+            "{display_text}"
         }
     }
 }

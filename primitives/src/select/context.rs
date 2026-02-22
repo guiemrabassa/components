@@ -176,3 +176,192 @@ pub(super) struct SelectGroupContext {
     /// ID of the element that labels this group
     pub labeled_by: Signal<Option<String>>,
 }
+
+#[derive(Clone, Copy)]
+pub struct MultiSelectContext {
+    pub typeahead_buffer: Signal<String>,
+    pub open: Signal<bool>,
+    pub values: Memo<Vec<RcPartialEqValue>>, 
+    pub set_values: Callback<Vec<RcPartialEqValue>>,
+    pub options: Signal<Vec<OptionState>>, 
+    
+    pub adaptive_keyboard: Signal<AdaptiveKeyboard>,
+    pub list_id: Signal<Option<String>>,
+    pub focus_state: FocusState,
+    pub disabled: ReadSignal<bool>,
+    pub placeholder: ReadSignal<String>,
+    pub initial_focus: Signal<Option<usize>>,
+}
+
+impl MultiSelectContext {
+    pub fn toggle_value(&mut self, item: RcPartialEqValue) {
+        let mut current = self.values.peek().clone();
+        if let Some(pos) = current.iter().position(|x| x == &item) {
+            current.remove(pos);
+        } else {
+            current.push(item);
+        }
+        (self.set_values)(current);
+    }
+
+    pub fn is_selected(&self, item: &RcPartialEqValue) -> bool {
+        self.values.read().contains(item)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum AnySelectContext {
+    Single(SelectContext),
+    Multi(MultiSelectContext),
+}
+
+impl AnySelectContext {
+    
+    pub fn open(&self) -> Signal<bool> {
+        match self {
+            Self::Single(c) => c.open,
+            Self::Multi(c) => c.open,
+        }
+    }
+
+    pub fn disabled(&self) -> bool {
+        match self {
+            Self::Single(c) => (c.disabled)(),
+            Self::Multi(c) => (c.disabled)(),
+        }
+    }
+
+    pub fn toggle_open(&mut self) {
+        match self {
+            Self::Single(c) => c.open.toggle(),
+            Self::Multi(c) => c.open.toggle(),
+        }
+    }
+
+    pub fn set_open(&mut self, value: bool) {
+        match self {
+            Self::Single(c) => c.open.set(value),
+            Self::Multi(c) => c.open.set(value),
+        }
+    }
+
+    pub fn list_id(&self) -> Signal<Option<String>> {
+        match self {
+            Self::Single(c) => c.list_id,
+            Self::Multi(c) => c.list_id,
+        }
+    }
+
+    pub fn focus_first(&mut self) {
+        match self {
+            Self::Single(c) => c.focus_state.focus_first(),
+            Self::Multi(c) => c.focus_state.focus_first(),
+        }
+    }
+    
+    pub fn focus_last(&mut self) {
+        match self {
+            Self::Single(c) => c.focus_state.focus_last(),
+            Self::Multi(c) => c.focus_state.focus_last(),
+        }
+    }
+
+    pub fn focus_next(&mut self) {
+        match self {
+            Self::Single(c) => c.focus_state.focus_next(),
+            Self::Multi(c) => c.focus_state.focus_next(),
+        }
+    }
+
+    pub fn focus_prev(&mut self) {
+        match self {
+            Self::Single(c) => c.focus_state.focus_prev(),
+            Self::Multi(c) => c.focus_state.focus_prev(),
+        }
+    }
+
+    pub fn any_focused(&self) -> bool {
+        match self {
+            Self::Single(c) => (c.focus_state.current_focus)().is_some(),
+            Self::Multi(c) => (c.focus_state.current_focus)().is_some(),
+        }
+    }
+
+    pub fn set_initial_focus(&mut self, idx: Option<usize>) {
+        match self {
+            Self::Single(c) => c.initial_focus.set(idx),
+            Self::Multi(c) => c.initial_focus.set(idx),
+        }
+    }
+    
+    pub fn item_count(&self) -> usize {
+         match self {
+            Self::Single(c) => (c.focus_state.item_count)(),
+            Self::Multi(c) => (c.focus_state.item_count)(),
+        }
+    }
+
+    pub fn select_focused_item(&mut self) {
+        let idx = match self {
+            Self::Single(c) => (c.focus_state.current_focus)(),
+            Self::Multi(c) => (c.focus_state.current_focus)(),
+        };
+
+        let value_to_select = if let Some(index) = idx {
+            match self {
+                Self::Single(c) => c.options.read()
+                    .iter()
+                    .find(|o| o.tab_index == index)
+                    .map(|o| o.value.clone()),
+                Self::Multi(c) => c.options.read()
+                    .iter()
+                    .find(|o| o.tab_index == index)
+                    .map(|o| o.value.clone()),
+            }
+        } else {
+            None
+        };
+
+        if let Some(val) = value_to_select {
+            match self {
+                Self::Single(c) => {
+                    (c.set_value)(Some(val));
+                    c.open.set(false);
+                }
+                Self::Multi(c) => {
+                    c.toggle_value(val);
+                }
+            }
+        }
+    }
+
+    pub fn typeahead_buffer(&self) -> Signal<String> {
+        match self {
+            Self::Single(c) => c.typeahead_buffer,
+            Self::Multi(c) => c.typeahead_buffer,
+        }
+    }
+
+    pub fn learn_from_keyboard(&mut self, code: String, key: char) {
+         match self {
+            Self::Single(c) => c.adaptive_keyboard.write().learn_from_event(&code, key),
+            Self::Multi(c) => c.adaptive_keyboard.write().learn_from_event(&code, key),
+        }
+    }
+
+    pub fn add_to_typeahead(&mut self, text: &str) {
+        let mut buffer = self.typeahead_buffer();
+        buffer.write().push_str(text);
+    }
+}
+
+pub fn use_any_select_context() -> AnySelectContext {
+    if let Some(ctx) = try_consume_context::<SelectContext>() {
+        return AnySelectContext::Single(ctx);
+    }
+    if let Some(ctx) = try_consume_context::<MultiSelectContext>() {
+        return AnySelectContext::Multi(ctx);
+    }
+
+    panic!("Select component must be used inside a Select or MultiSelect provider");
+}
